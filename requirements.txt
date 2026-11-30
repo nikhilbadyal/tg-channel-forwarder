@@ -1,0 +1,8 @@
+# Keep only dependencies imported by the bot and its MongoDB/web runtime
+pyrofork
+TgCrypto
+motor
+pymongo
+dnspython
+python-decouple
+aiohttp

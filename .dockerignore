@@ -1,0 +1,21 @@
+# Ignore version control and local cache directories
+.git
+.gitignore
+
+# Ignore Python virtual environments and compiled bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Ignore environment configuration files containing sensitive API keys while keeping the template
+.env*
+!.env.sample
+
+# Ignore Pyrogram session files that hold authenticated user/bot credentials
+*.session
+*.session-journal
+
+# Ignore system files
+.DS_Store

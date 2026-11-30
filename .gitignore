@@ -1,0 +1,23 @@
+# Exclude local environment files with real credentials while keeping the public template
+.env
+.env.*
+.env*
+!.env.sample
+!.env.example
+
+# Exclude Pyrogram session files to avoid publishing authenticated bot/userbot sessions
+*.session
+*.session-journal
+
+# Exclude Python virtual environments, bytecode caches, and runtime logs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+
+# Exclude local IDE and OS metadata
+.idea/
+.vscode/
+.DS_Store

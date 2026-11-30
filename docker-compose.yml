@@ -1,0 +1,37 @@
+# Docker Compose configuration for tg-channel-forwarder
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tg_forwarder_bot
+    restart: unless-stopped
+    # Automatically pass variables from local .env file into container environment
+    env_file:
+      - .env
+    environment:
+      # Persist the Pyrogram session inside a named volume so container rebuilds don't re-trigger auth.ImportBotAuthorization
+      - BOT_SESSION=/app/session/bot
+    volumes:
+      - bot_session:/app/session
+    depends_on:
+      - mongo
+    ports:
+      # Expose status health-check web server port (default 8080)
+      - "${PORT:-8080}:8080"
+
+  # Local MongoDB database service used for channels, settings, and duplicate tracking
+  mongo:
+    image: mongo:6.0
+    container_name: tg_forwarder_mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+volumes:
+  # Persistent volume for local MongoDB database storage
+  mongo_data:
+  # Persistent volume for Pyrogram bot session across container rebuilds
+  bot_session:
