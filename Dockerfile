@@ -1,6 +1,6 @@
 # Dockerfile for tg-channel-forwarder
 # Uses Python 3.10 slim image as base for lightweight footprint
-FROM python:3.10-slim
+FROM python:3.15-slim
 
 # Install C compiler toolchain required to build TgCrypto C extensions
 RUN apt-get update && apt-get install -y \
