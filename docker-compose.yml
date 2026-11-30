@@ -22,7 +22,7 @@ services:
 
   # Local MongoDB database service used for channels, settings, and duplicate tracking
   mongo:
-    image: mongo:6.0
+    image: mongo:9.0
     container_name: tg_forwarder_mongo
     restart: unless-stopped
     ports:
