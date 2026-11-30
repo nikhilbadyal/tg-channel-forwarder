@@ -33,29 +33,59 @@ async def pub_(bot, message):
     if i.TO in temp.IS_FRWD_CHAT:
       return await message.answer("In Target chat a task is progressing. please wait until task complete", show_alert=True)
     m = await msg_edit(message.message, "<code>verifying your data's, please wait.</code>")
+    await run_forwarding(bot, user, m, sts, frwd_id=frwd_id)
+
+
+async def resume_checkpoint(bot_app, cp: dict):
+    """Resume an interrupted forwarding job from its last saved MongoDB checkpoint."""
+    user = int(cp['user_id'])
+    # Wait briefly after Bot.start() so the main client is fully ready to send status updates
+    await asyncio.sleep(2)
+    if temp.lock.get(user) and str(temp.lock.get(user)) == "True":
+      return
+    if cp.get('to_chat') in temp.IS_FRWD_CHAT:
+      return
+
+    temp.CANCEL[user] = False
+    frwd_id = f"resume-{user}-{int(time.time())}"
+    sts = STS(frwd_id).restore(cp)
+    next_id = sts.get('next_id')
+    try:
+      m = await bot_app.send_message(
+          user,
+          f"<b>🔄 Resuming interrupted forwarding from ID #{next_id}...</b>"
+      )
+    except Exception as e:
+      logger.error(f"Could not send resume status message to user {user}: {e}")
+      return
+    await run_forwarding(bot_app, user, m, sts, frwd_id=frwd_id, is_resume=True)
+
+
+async def run_forwarding(bot_app, user, m, sts, frwd_id=None, is_resume=False):
+    i = sts.get(full=True)
     _bot, caption, forward_tag, data, protect, button = await sts.get_data(user)
     if not _bot:
+      await db.delete_checkpoint(user)
       return await msg_edit(m, "<code>You didn't added any bot. Please add a bot using /settings !</code>", wait=True)
     try:
       client = await start_clone_bot(CLIENT.client(_bot))
-    except Exception as e:  
-      return await m.edit(e)
+    except Exception as e:
+      return await m.edit(str(e))
     await msg_edit(m, "<code>processing..</code>")
     try: 
-       # Just check if we can access messages. If continuous, limit might be huge.
        await client.get_messages(sts.get("FROM"), 1)
     except:
-       await msg_edit(m, f"**Source chat may be a private channel / group. Use userbot (user must be member over there) or  if Make Your [Bot](t.me/{_bot['username']}) an admin over there**", retry_btn(frwd_id), True)
-       return await stop(client, user)
+       await msg_edit(m, f"**Source chat may be a private channel / group. Use userbot (user must be member over there) or  if Make Your [Bot](t.me/{_bot['username']}) an admin over there**", retry_btn(frwd_id) if not is_resume else None, True)
+       return await stop(client, user, clear_checkpoint=not is_resume)
     try:
        k = await client.send_message(i.TO, "Testing")
        await k.delete()
     except:
-       await msg_edit(m, f"**Please Make Your [UserBot / Bot](t.me/{_bot['username']}) Admin In Target Channel With Full Permissions**", retry_btn(frwd_id), True)
-       return await stop(client, user)
+       await msg_edit(m, f"**Please Make Your [UserBot / Bot](t.me/{_bot['username']}) Admin In Target Channel With Full Permissions**", retry_btn(frwd_id) if not is_resume else None, True)
+       return await stop(client, user, clear_checkpoint=not is_resume)
     temp.forwardings += 1
-    await db.add_frwd(user)
     sts.add(time=True)
+    await db.save_checkpoint(user, sts.to_checkpoint(user))
     sleep = 1 if _bot['is_bot'] else 10
     await msg_edit(m, "<code>Processing...</code>") 
     temp.IS_FRWD_CHAT.append(i.TO)
@@ -65,34 +95,39 @@ async def pub_(bot, message):
           MSG = []
           pling=0
           await edit(m, '📊 Live Details', 10, sts)
-          print(f"Starting Forwarding Process... From :{sts.get('FROM')} To: {sts.get('TO')} Totel: {sts.get('limit')} stats : {sts.get('skip')})")
+          start_offset = int(sts.get('next_id')) if sts.get('next_id') else 0
+          print(f"Starting Forwarding Process... From :{sts.get('FROM')} To: {sts.get('TO')} Total: {sts.get('limit')} Start ID: {start_offset}")
 
-          # Use getattr to safely check for 'continuous' attribute since old STS objects might not have it
           is_continuous = getattr(sts, 'continuous', False)
 
           async for message in client.iter_messages(
             client,
             chat_id=sts.get('FROM'), 
             limit=int(sts.get('limit')), 
-            offset=int(sts.get('skip')) if sts.get('skip') else 0,
+            offset=start_offset,
             continuous=is_continuous,
             filters=data.get('filters'),
             keywords=data.get('keywords'),
             media_size=data.get('media_size'),
             extensions=data.get('extensions'),
-            skip_duplicate=data.get('skip_duplicate')
+            skip_duplicate=data.get('skip_duplicate'),
+            sts=sts,
             ):
                 if await is_cancelled(client, user, m, sts):
                    return
-                if pling %20 == 0: 
+                if pling % 20 == 0: 
                    await edit(m, '📊 Live Details', 10, sts)
                 pling += 1
                 sts.add('fetched')
                 if message == "DUPLICATE":
                    sts.add('duplicate')
+                   if pling % 5 == 0:
+                      await db.save_checkpoint(user, sts.to_checkpoint(user))
                    continue 
                 elif message == "FILTERED":
                    sts.add('filtered')
+                   if pling % 5 == 0:
+                      await db.save_checkpoint(user, sts.to_checkpoint(user))
                    continue 
                 if message.empty or message.service:
                    sts.add('deleted')
@@ -105,6 +140,7 @@ async def pub_(bot, message):
                         or completed <= 100): 
                       await forward(client, MSG, m, sts, protect)
                       sts.add('total_files', notcompleted)
+                      await db.save_checkpoint(user, sts.to_checkpoint(user))
                       await asyncio.sleep(10)
                       MSG = []
                 else:
@@ -112,6 +148,8 @@ async def pub_(bot, message):
                    details = {"msg_id": message.id, "media": media(message), "caption": new_caption, 'button': button, "protect": protect}
                    await copy(client, details, m, sts)
                    sts.add('total_files')
+                   if pling % 5 == 0 or sts.get('total_files') == 1:
+                      await db.save_checkpoint(user, sts.to_checkpoint(user))
                    await asyncio.sleep(sleep)
           # Flush any remaining batch when forward_tag=True and trailing messages were filtered
           if forward_tag and MSG:
@@ -121,11 +159,11 @@ async def pub_(bot, message):
         except Exception as e:
             await msg_edit(m, f'<b>ERROR:</b>\n<code>{e}</code>', wait=True)
             temp.IS_FRWD_CHAT.remove(sts.TO)
-            return await stop(client, user)
+            return await stop(client, user, clear_checkpoint=True)
         temp.IS_FRWD_CHAT.remove(sts.TO)
         await send(client, user, "<b>✅ Forwarding completed!</b>")
         await edit(m, '✅ Completed', "completed", sts) 
-        await stop(client, user)
+        await stop(client, user, clear_checkpoint=True)
             
 async def copy(bot, msg, m, sts):
    try:
@@ -150,9 +188,9 @@ async def copy(bot, msg, m, sts):
               reply_markup=msg.get('button'),
               protect_content=msg.get("protect"))
    except FloodWait as e:
-     await edit(m, 'Progressing', e.value, sts)
+     await edit(m, '📊 Live Details', e.value, sts)
      await asyncio.sleep(e.value)
-     await edit(m, 'Progressing', 10, sts)
+     await edit(m, '📊 Live Details', 10, sts)
      await copy(bot, msg, m, sts)
    except Exception as e:
      # Improved error logging to debug "Not Forwarding" issues
@@ -167,26 +205,22 @@ async def forward(bot, msg, m, sts, protect):
            protect_content=protect,
            message_ids=msg)
    except FloodWait as e:
-     await edit(m, 'Progressing', e.value, sts)
+     await edit(m, '📊 Live Details', e.value, sts)
      await asyncio.sleep(e.value)
-     await edit(m, 'Progressing', 10, sts)
+     await edit(m, '📊 Live Details', 10, sts)
      await forward(bot, msg, m, sts, protect)
    except Exception as e:
       print(f"Failed to forward messages {msg}: {e}")
       sts.add('deleted')
 
 PROGRESS = """
-📈 Percetage: {0} %
+📈 Percentage: {0}%
 
-♻️ Feched: {1}
-
-♻️ Fowarded: {2}
-
-♻️ Remaining: {3}
-
-♻️ Stataus: {4}
-
-⏳️ ETA: {5}
+♻️ Fetched: {1}
+✅ Forwarded: {2}
+⏳ Remaining: {3}
+📊 Status: {4}
+⏱️ ETA: {5}
 """
 
 async def msg_edit(msg, text, button=None, wait=None):
@@ -203,15 +237,16 @@ async def edit(msg, title, status, sts):
    i = sts.get(full=True)
    status = 'Forwarding' if status == 10 else f"Sleeping {status}s" if str(status).isnumeric() else status
 
-   # Compute progress and speed relative to skip offset so resumed jobs don't skew ETA
-   processed = max(0, int(i.fetched) - int(i.skip))
+   # Compute overall percentage against skip, while ETA uses current session's throughput so resumed jobs stay accurate
+   total_processed = max(0, int(i.fetched) - int(i.skip))
+   session_processed = max(0, int(i.fetched) - int(getattr(i, 'session_start_fetched', i.skip)))
    total_work = max(1, int(i.total) - int(i.skip)) if int(i.total) > int(i.skip) else 1
-   pct_num = min(100, max(0, round(processed * 100 / total_work)))
+   pct_num = min(100, max(0, round(total_processed * 100 / total_work)))
    percentage = str(pct_num)
 
    now = time.time()
    diff = max(1, int(now - i.start))
-   speed = processed / diff
+   speed = session_processed / diff
    remaining_msgs = max(0, int(i.total) - int(i.fetched))
    if status in ["cancelled", "completed"]:
       eta_str = "Done"
@@ -240,16 +275,17 @@ async def is_cancelled(client, user, msg, sts):
       temp.IS_FRWD_CHAT.remove(sts.TO)
       await edit(msg, "✖ Cancelled", "cancelled", sts)
       await send(client, user, "<b>❌ Forwarding Process Cancelled</b>")
-      await stop(client, user)
+      await stop(client, user, clear_checkpoint=True)
       return True 
    return False 
 
-async def stop(client, user):
+async def stop(client, user, clear_checkpoint=True):
    try:
      await client.stop()
    except:
      pass 
-   await db.rmve_frwd(user)
+   if clear_checkpoint:
+     await db.delete_checkpoint(user)
    temp.forwardings -= 1
    temp.lock[user] = False 
     

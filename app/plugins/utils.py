@@ -13,10 +13,65 @@ class STS:
         return self.data.get(self.id)
     
     def store(self, From, to,  skip, limit, continuous=False):
-        self.data[self.id] = {"FROM": From, 'TO': to, 'total_files': 0, 'skip': skip, 'limit': limit,
-                      'fetched': skip, 'filtered': 0, 'deleted': 0, 'duplicate': 0, 'total': limit, 'start': 0, 'continuous': continuous}
+        self.data[self.id] = {
+            "FROM": From,
+            'TO': to,
+            'total_files': 0,
+            'skip': skip,
+            'next_id': skip,
+            'session_start_fetched': skip,
+            'limit': limit,
+            'fetched': skip,
+            'filtered': 0,
+            'deleted': 0,
+            'duplicate': 0,
+            'total': limit,
+            'start': 0,
+            'continuous': continuous,
+        }
         self.get(full=True)
         return STS(self.id)
+
+    def restore(self, cp: dict):
+        """Hydrate an STS state entry from a MongoDB checkpoint document."""
+        fetched = int(cp.get('fetched', cp.get('skip', 0)))
+        self.data[self.id] = {
+            "FROM": cp['from_chat'],
+            'TO': cp['to_chat'],
+            'total_files': int(cp.get('total_files', 0)),
+            'skip': int(cp.get('skip', 0)),
+            'next_id': int(cp.get('next_id', cp.get('skip', 0))),
+            'session_start_fetched': fetched,
+            'limit': int(cp.get('limit', 0)),
+            'fetched': fetched,
+            'filtered': int(cp.get('filtered', 0)),
+            'deleted': int(cp.get('deleted', 0)),
+            'duplicate': int(cp.get('duplicate', 0)),
+            'total': int(cp.get('limit', 0)),
+            'start': tm.time(),
+            'continuous': bool(cp.get('continuous', False)),
+        }
+        self.get(full=True)
+        return STS(self.id)
+
+    def to_checkpoint(self, user_id: int) -> dict:
+        """Serialize current progress fields into a MongoDB-storable checkpoint document."""
+        vals = self.data.get(self.id, {})
+        return {
+            "user_id": int(user_id),
+            "from_chat": vals.get("FROM"),
+            "to_chat": vals.get("TO"),
+            "next_id": int(vals.get("next_id", vals.get("skip", 0))),
+            "limit": int(vals.get("limit", 0)),
+            "skip": int(vals.get("skip", 0)),
+            "continuous": bool(vals.get("continuous", False)),
+            "fetched": int(vals.get("fetched", 0)),
+            "total_files": int(vals.get("total_files", 0)),
+            "duplicate": int(vals.get("duplicate", 0)),
+            "filtered": int(vals.get("filtered", 0)),
+            "deleted": int(vals.get("deleted", 0)),
+            "updated_at": tm.time(),
+        }
         
     def get(self, value=None, full=False):
         values = self.data.get(self.id)

@@ -14,7 +14,8 @@ class Database:
         self.db = self._client[database_name]
         self.bot = self.db.bots
         self.col = self.db.users
-        self.nfy = self.db.notify
+        # Store active forwarding job checkpoints so interrupted syncs auto-resume after restarts
+        self.jobs = self.db.checkpoints
         self.chl = self.db.channels
         # Persist seen media file_unique_ids locally in the bot's own MongoDB
         self.dups = self.db.duplicates
@@ -127,15 +128,21 @@ class Database:
             filters.append(str(k))
        return filters
               
-    async def add_frwd(self, user_id):
-       return await self.nfy.insert_one({'user_id': int(user_id)})
-    
-    async def rmve_frwd(self, user_id=0, all=False):
-       data = {} if all else {'user_id': int(user_id)}
-       return await self.nfy.delete_many(data)
-    
-    async def get_all_frwd(self):
-       return self.nfy.find({})
+    async def save_checkpoint(self, user_id: int, checkpoint: dict):
+       """Upsert the active forwarding checkpoint for a user."""
+       await self.jobs.update_one(
+           {"user_id": int(user_id)},
+           {"$set": checkpoint},
+           upsert=True,
+       )
+
+    async def delete_checkpoint(self, user_id: int):
+       """Remove the forwarding checkpoint once a job completes, cancels, or fails fatally."""
+       await self.jobs.delete_many({"user_id": int(user_id)})
+
+    async def get_all_checkpoints(self):
+       """Return all interrupted forwarding jobs saved in MongoDB."""
+       return [doc async for doc in self.jobs.find({})]
 
     async def is_duplicate(self, target_chat_id: int, file_unique_id: str) -> bool:
        doc = await self.dups.find_one({"target_chat": int(target_chat_id), "file_unique_id": file_unique_id})

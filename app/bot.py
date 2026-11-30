@@ -76,27 +76,15 @@ class Bot(Client):
                 logging.info(f"Auto-registered main bot token for owner ID {owner_id}")
 
         try:
-            success = failed = 0
-            users = await db.get_all_frwd()
-            async for user in users:
-               chat_id = user['user_id']
-               try:
-                  await self.send_message(chat_id, text)
-                  success += 1
-               except FloodWait as e:
-                  await asyncio.sleep(e.value + 1)
-                  await self.send_message(chat_id, text)
-                  success += 1
-               except Exception:
-                  failed += 1
-
-            if (success + failed) != 0:
-               await db.rmve_frwd(all=True)
-               logging.info(f"Restart message status"
-                     f"success: {success}"
-                     f"failed: {failed}")
+            checkpoints = await db.get_all_checkpoints()
+            if checkpoints:
+                # Import lazily after Bot initialization so plugin handlers and client state are ready
+                from app.plugins.regix import resume_checkpoint
+                for cp in checkpoints:
+                    asyncio.create_task(resume_checkpoint(self, cp))
+                logging.info(f"Scheduled auto-resume for {len(checkpoints)} interrupted forwarding job(s).")
         except Exception as e:
-            logging.error(f"Failed to send restart messages or connect to DB: {e}")
+            logging.error(f"Failed to check/resume saved forwarding checkpoints: {e}")
 
     async def stop(self, *args):
         msg = f"@{self.username} stopped. Bye."

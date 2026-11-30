@@ -86,6 +86,7 @@ async def start_clone_bot(FwdBot, data=None):
       media_size: list = None,
       extensions: list = None,
       skip_duplicate = False,
+      sts = None,
       ) -> Optional[AsyncGenerator["types.Message", None]]:
         """Iterate through a chat sequentially while applying configured filters and duplicate checks."""
         disabled_filters = set(filters or [])
@@ -130,6 +131,10 @@ async def start_clone_bot(FwdBot, data=None):
                     return
 
             for message in valid_messages:
+                if sts is not None and getattr(message, 'id', None):
+                    # Advance checkpoint cursor even for filtered/duplicate messages so restarts skip already-inspected IDs
+                    sts.data[sts.id]['next_id'] = message.id + 1
+
                 if not _passes_filters(message, disabled_filters, blocked_exts, allowed_keywords, media_size):
                     yield "FILTERED"
                     continue

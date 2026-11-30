@@ -72,6 +72,7 @@ That's it! Wait ~1 minute on the first run while it builds, then your bot is liv
 - **Source channel has forwarding disabled?** Keep **Settings → 🔎 Filters → Forward tag** set to **❌** (the default) and paste the **link** of the last message in `/forward`.
 - **Source is a private channel where your bot isn't admin?** Add a Userbot session in **Settings → 🤖 Bots → Add User bot**.
 - **Auto Metadata Captions:** Enabled by default — every file automatically gets its file name, size/type, original post time, and link to the source post. Toggle or customize it under **Settings → 🖋️ Caption**.
+- **Auto-Resume Checkpoints:** Active forwarding progress is saved in MongoDB, so if the bot restarts mid-job it automatically resumes from the last processed message ID.
 
 ---
 
